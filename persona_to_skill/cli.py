@@ -23,14 +23,15 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any, List
 
 from ._console import force_utf8
 from .contract import SOURCE_TIERS
-from .collect import fetch, importer
+from .collect import fetch, importer, sanitize
 from .deliver import package
-from .gates import holdout
+from .gates import consent, holdout
 from . import eval as evaluation
 from . import validate_punct
 
@@ -123,6 +124,145 @@ def cmd_import(args) -> int:
 
 # ── gates ───────────────────────────────────────────────
 
+def _corpus_sources(corpus_dir):
+    """What `import` recorded about each source it wrote.
+
+    The tier and authorship of a source live here, not in the bundle, and
+    the eval manifest's sources are usually not the bundle's.
+    """
+    path = Path(corpus_dir) / "manifest.json"
+    if not path.exists():
+        raise SystemExit(
+            f"{path} is not there, so the tier and authorship of the eval "
+            f"manifest's sources cannot be checked. Import the corpus with "
+            f"`persona-to-skill import` rather than placing files by hand.")
+    try:
+        records = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"{path}: not valid JSON: {exc}") from None
+    if not isinstance(records, list):
+        raise SystemExit(f"{path}: expected a list of sources")
+    bad = [i for i, r in enumerate(records) if not isinstance(r, dict)]
+    if bad:
+        raise SystemExit(f"{path}: entries {bad} are not source records. A "
+                         f"corrupted corpus manifest is bad input, not a "
+                         f"reason to raise AttributeError at the reader.")
+    return records
+
+
+def _derived(args, bundle=None):
+    """The eval run these holdout observations came from, if given.
+
+    Both halves or neither: a manifest without a run, or a run without the
+    manifest it answers, cannot produce the join that B-reconcile compares
+    against, and quietly ignoring one of them would be a flag that looks
+    like it did something.
+    """
+    manifest_path = getattr(args, "eval_manifest", None)
+    run_path = getattr(args, "eval_run", None)
+    if manifest_path is None and run_path is None:
+        return None
+    if manifest_path is None or run_path is None:
+        raise SystemExit("--eval-manifest and --eval-run go together: "
+                         "a run without its manifest has no ground truth, "
+                         "and a manifest without a run has no answers.")
+
+    from .eval import suite  # noqa: PLC0415
+
+    # A bad path or malformed JSON is ordinary bad input. `eval` turns
+    # EvalError into a message; these flags raised a traceback instead, which
+    # reads as a defect in the tool rather than in the file.
+    try:
+        manifest = suite.load_manifest(manifest_path)
+        run = suite.load_run(run_path)
+        reconciled = suite.reconcile(manifest, run)
+    except suite.EvalError as exc:
+        raise SystemExit(str(exc)) from None
+
+    # The sources the eval manifest rests on, from the corpus manifest that
+    # `import` wrote. They are usually NOT the bundle's sources: a holdout
+    # drawn from material the reconstruction cites is not held back, so the
+    # worked example's twelve questions rest entirely on s2, s5 and s7 while
+    # the bundle cites s1 and s9.
+    #
+    # G1-consent reads `bundle.sources`, so until now those three went
+    # through no tier check at all. A forbidden T3 source, or a T0 one whose
+    # consent was never recorded, could underpin the whole measurement while
+    # being absent from the bundle that publishes it. Authorship went
+    # unchecked too, so a ghostwritten passage could stand as `subject_said`.
+    cited = sorted({str(m["source_id"]) for m in manifest if m.get("source_id")})
+
+    # A dict comprehension keeps the last record for a repeated id, so a
+    # later T1 self-written entry would hide an earlier T3 ghostwritten one
+    # and this check would read the tier it was never meant to see. Two
+    # records for one id is ambiguous metadata, and the answer to ambiguous
+    # metadata is not to pick one.
+    records = _corpus_sources(args.corpus)
+    counted = Counter(str(s.get("id")) for s in records)
+    duplicated = sorted(i for i, n in counted.items() if n > 1)
+    if duplicated:
+        raise SystemExit(
+            f"the corpus manifest describes these source ids more than once, "
+            f"so their tier and authorship are ambiguous: {duplicated}")
+    known = {str(s.get("id")): s for s in records}
+    missing = [s for s in cited if s not in known]
+    if missing:
+        raise SystemExit(
+            f"the eval manifest cites sources the corpus manifest does not "
+            f"describe, so their tier and authorship cannot be checked: "
+            f"{missing}")
+
+    # A-sanitize before anything reads a corpus file. anchor_manifest reads
+    # every cited source, and `_derived` runs before run_gates, so a
+    # hand-placed file over the 8 MB limit was read in full before the guard
+    # that exists to stop exactly that got its turn. The gate is reused
+    # rather than its limit copied: a second size check would drift from the
+    # first, and in the direction that makes a corpus easier to accept.
+    clean = sanitize.check(args.corpus)
+    if not clean.passed:
+        print("  the corpus the eval manifest reads, through A-sanitize:")
+        _print_verdicts([clean])
+        raise SystemExit("the corpus did not pass A-sanitize, so nothing "
+                         "should be reading it yet.")
+
+    eval_sources = [known[s] for s in cited]
+    # The bundle's own consent record, which is what G1 reads for the
+    # bundle's sources. Reaching for a --consent flag that no parser defines
+    # meant this always got None, so a T0 source with a perfectly good
+    # consent record passed the normal G1 check and was rejected here: the
+    # new check made legitimate T0 packaging impossible.
+    consent_path = (bundle or {}).get("consent_path")
+    consented = consent.check(
+        eval_sources, Path(consent_path) if consent_path else None)
+
+    # Printed whenever it has anything to say, not only when it fails. These
+    # sources are absent from `bundle.sources`, so the normal G1 verdict
+    # cannot carry their warnings: an eval-only source whose authorship is
+    # unknown would otherwise pass with nobody told that nothing establishes
+    # the words as the subject's own.
+    if not consented.passed or consented.warnings:
+        print("  the sources the eval manifest rests on, through G1:")
+        _print_verdicts([consented])
+    if not consented.passed:
+        raise SystemExit("the eval manifest rests on sources this policy "
+                         "does not allow, so the run it scores cannot "
+                         "support the bundle.")
+
+    # The same anchoring `eval --corpus` does, for the same reason, because
+    # otherwise the two commands disagree about the same pair: `eval` refuses
+    # a manifest whose ground truth is not in the corpus, while `gates` and
+    # `package` accepted it and shipped. That is the defect this whole change
+    # exists to close, reappearing one level up. The sources go with it, so
+    # G2 applies its authorship rule to the ground truth as to any claim.
+    verdict = suite.anchor_manifest(manifest, args.corpus, eval_sources)
+    if not verdict.passed:
+        print("  the eval manifest's ground truth, through G1 and G2:")
+        _print_verdicts([verdict])
+        raise SystemExit("the ground truth is not anchored in this corpus, "
+                         "so the run it scores cannot support the bundle.")
+    return reconciled
+
+
 def cmd_gates(args) -> int:
     """Every gate, without packaging. This is the CI-shaped command."""
     bundle = _load_json(args.bundle)
@@ -130,7 +270,8 @@ def cmd_gates(args) -> int:
         raise SystemExit(f"{args.bundle}: expected a JSON object")
 
     rendered = package.render.render_all(bundle)
-    verdicts = package.run_gates(bundle, Path(args.corpus), rendered)
+    verdicts = package.run_gates(bundle, Path(args.corpus), rendered,
+                                 _derived(args, bundle))
     _print_verdicts(verdicts)
 
     failed = [v for v in verdicts if not v.passed]
@@ -145,7 +286,22 @@ def cmd_package(args) -> int:
     if not isinstance(bundle, dict):
         raise SystemExit(f"{args.bundle}: expected a JSON object")
 
-    zip_path, verdicts, errors = package.run(bundle, args.corpus, args.out)
+    # The eval pair is checked before packaging starts, and a failure there
+    # exits without reaching package.run. That skipped the stale-archive
+    # warning, so a run that refused for a bad eval pair left an archive from
+    # an earlier run sitting in the output directory with nothing saying it
+    # was not this build. The preflight carries the same warning now.
+    try:
+        derived = _derived(args, bundle)
+    except SystemExit as exc:
+        stale = package.existing_archive(bundle, Path(args.out))
+        if stale is not None:
+            print(f"\n  nothing was written, and {stale.name} is still in "
+                  f"{args.out} from an earlier run. It is NOT this bundle.")
+        raise exc
+
+    zip_path, verdicts, errors = package.run(bundle, args.corpus, args.out,
+                                             derived)
     _print_verdicts(verdicts)
     if errors:
         print()
@@ -235,12 +391,24 @@ def build_parser() -> argparse.ArgumentParser:
     g = sub.add_parser("gates", help="run every gate on a bundle")
     g.add_argument("bundle", help="bundle JSON")
     g.add_argument("--corpus", required=True, metavar="DIR")
+    g.add_argument("--eval-manifest", metavar="FILE",
+                   help="the eval manifest these holdout observations answer")
+    g.add_argument("--eval-run", metavar="FILE",
+                   help="the recorded run that produced them; with the "
+                        "manifest, B-reconcile requires the bundle to state "
+                        "what the harness measured")
     g.set_defaults(func=cmd_gates)
 
     k = sub.add_parser("package", help="gate, then write the zip if every gate passed")
     k.add_argument("bundle", help="bundle JSON")
     k.add_argument("--corpus", required=True, metavar="DIR")
     k.add_argument("--out", required=True, metavar="DIR")
+    k.add_argument("--eval-manifest", metavar="FILE",
+                   help="the eval manifest these holdout observations answer")
+    k.add_argument("--eval-run", metavar="FILE",
+                   help="the recorded run that produced them; with the "
+                        "manifest, B-reconcile requires the bundle to state "
+                        "what the harness measured")
     k.set_defaults(func=cmd_package)
 
     e = sub.add_parser("eval", help="score a recorded run against an eval manifest")

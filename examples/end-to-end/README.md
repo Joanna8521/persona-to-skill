@@ -24,11 +24,16 @@ persona-to-skill eval examples/end-to-end/eval-manifest.json \
 ```
 
 ```bash
-persona-to-skill gates --corpus /tmp/corpus examples/end-to-end/bundle.json
+persona-to-skill gates --corpus /tmp/corpus \
+  --eval-manifest examples/end-to-end/eval-manifest.json \
+  --eval-run examples/end-to-end/eval-run.json \
+  examples/end-to-end/bundle.json
 ```
 
 ```bash
 persona-to-skill package --corpus /tmp/corpus --out /tmp/out \
+  --eval-manifest examples/end-to-end/eval-manifest.json \
+  --eval-run examples/end-to-end/eval-run.json \
   examples/end-to-end/bundle.json
 ```
 
@@ -80,12 +85,23 @@ refuses correctly. `package`, reading the same twelve observations, still
 produces an archive claiming 100%. Nothing reconciles the two commands, and
 that gap is larger than any of the ones this example was written to show.
 
-**`gates`** renders the deliverable, then runs all nine gates against it. It
+**`gates`** renders the deliverable, then runs every gate against it. It
 exits non-zero if any gate fails, which is the shape CI wants. Nothing is
 written.
 
-**`package`** runs the same gates and only then writes the archive. A failing
-gate means no **new** archive is written. It does not mean the output
+The eval manifest and run are passed in, and that is the point of this
+stage rather than a detail. Without them `B-reconcile` takes the holdout
+observations as given and says so in a warning. With them it requires the
+bundle to state what the harness measured: `suite.reconcile` strips the
+outcome from any item that is missing, unjudged or not blind, so a bundle
+claiming alignment on one of those is blocked by name. Setting
+`blind: false` on every item in the run makes `eval` refuse to score, and
+now makes `gates` and `package` refuse too. Before this they disagreed:
+`eval` exited 1 while `package` wrote an archive publishing 100% from the
+same twelve observations.
+
+**`package`** runs the same gates, with the same eval run, and only then
+writes the archive. A failing gate means no **new** archive is written. It does not mean the output
 directory is empty: `package` returns before touching it, so an archive left
 by an earlier successful run with the same slug and version is still sitting
 there, and nothing in the failure output mentions it. Package into a fresh

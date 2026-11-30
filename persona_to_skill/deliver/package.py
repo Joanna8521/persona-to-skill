@@ -96,8 +96,15 @@ def slug(bundle: Dict[str, Any]) -> str:
 
 
 def run_gates(bundle: Dict[str, Any], corpus_dir: Path,
-              rendered: Dict[str, str]) -> List[Verdict]:
-    """Every gate, in order, on this bundle and its rendered output."""
+              rendered: Dict[str, str],
+              derived: Dict[str, Any] | None = None) -> List[Verdict]:
+    """Every gate, in order, on this bundle and its rendered output.
+
+    `derived` is `eval.suite.reconcile(manifest, run)` when the caller has
+    the eval run these holdout observations came from. B-reconcile then
+    requires the bundle to state what the harness measured, rather than
+    whatever was typed into it.
+    """
     name = str((bundle.get("subject") or {}).get("name") or "")
     scope = bundle.get("scope")
     consent_path = bundle.get("consent_path")
@@ -116,7 +123,7 @@ def run_gates(bundle: Dict[str, Any], corpus_dir: Path,
         # Three places state the same measurement and nothing compared them.
         reconcile_gate.check(bundle.get("holdout"),
                              bundle.get("holdout_by_seat"),
-                             bundle.get("disclosure"), scope),
+                             bundle.get("disclosure"), scope, derived),
     ]
 
     # G2 reconciles every claim the seats make, plus both sides of every
@@ -238,7 +245,7 @@ def write_zip(rendered: Dict[str, str], inner: str, out_path: Path) -> List[str]
     return errs
 
 
-def _existing_archive(bundle: Dict[str, Any], out_dir: Path) -> Optional[Path]:
+def existing_archive(bundle: Dict[str, Any], out_dir: Path) -> Optional[Path]:
     """The archive this bundle WOULD have been written to, if it is there."""
     version = str(bundle.get("version") or "").strip()
     if not version:
@@ -252,7 +259,9 @@ def _existing_archive(bundle: Dict[str, Any], out_dir: Path) -> Optional[Path]:
 
 
 def run(bundle: Dict[str, Any], corpus_dir: str | Path,
-        out_dir: str | Path) -> Tuple[Optional[Path], List[Verdict], List[str]]:
+        out_dir: str | Path,
+        derived: Dict[str, Any] | None = None
+        ) -> Tuple[Optional[Path], List[Verdict], List[str]]:
     """Render, gate, and package only if every gate passed.
 
     Returns (zip_path_or_None, verdicts, errors). A None path with an empty
@@ -266,7 +275,7 @@ def run(bundle: Dict[str, Any], corpus_dir: str | Path,
     bundle.setdefault("corpus_fingerprint", corpus_fingerprint(corpus_dir))
 
     rendered = render.render_all(bundle)
-    verdicts = run_gates(bundle, corpus_dir, rendered)
+    verdicts = run_gates(bundle, corpus_dir, rendered, derived)
 
     failed = [v for v in verdicts if not v.passed]
     if failed:
@@ -276,7 +285,7 @@ def run(bundle: Dict[str, Any], corpus_dir: str | Path,
         # still sitting there and looks exactly like a build of this bundle.
         # Deleting it would destroy an artifact the user may still want, so
         # it is named instead.
-        stale = _existing_archive(bundle, out_dir)
+        stale = existing_archive(bundle, out_dir)
         if stale is not None:
             errors.append(
                 f"nothing was written, and {stale.name} is still in "

@@ -42,6 +42,15 @@ NO_HOLDOUT = (
     "the measurement stand in for the measurement."
 )
 
+NO_EVAL_RUN = (
+    "no eval run supplied, so the holdout observations were taken as given. "
+    "The harness refuses to score an item that is missing, unjudged or not "
+    "blind, and these observations carry none of that: a bundle can state "
+    "alignment the harness would have declined to measure, and this gate "
+    "cannot tell the two apart. Pass the manifest and run that produced "
+    "them to close it."
+)
+
 NO_BY_SEAT = (
     "no per-seat holdout supplied. B-profile refuses this case, and "
     "without it the per-seat figures in the report rest on nothing."
@@ -126,11 +135,124 @@ def _describe(counter: Counter) -> str:
     return "; ".join(parts) or "nothing"
 
 
+def _triple(item: Dict[str, Any]):
+    return (_observation(item.get("aligned")),
+            _observation(item.get("baseline_aligned")),
+            item.get("seen_in_extraction") is True)
+
+
+def _against_the_run(holdout: List[Dict[str, Any]],
+                     by_seat: Dict[str, List[Dict[str, Any]]],
+                     derived: Dict[str, Any]) -> List[str]:
+    """The bundle's holdout against the one the eval harness derived.
+
+    `suite.reconcile` already returns items in the shape G4 reads, and it
+    strips `aligned` from any item that is missing, unjudged or not blind so
+    G4 scores it as UNKNOWN. A hand-written holdout skips all of that: with
+    every item in the run marked `blind: false` the harness scores nothing,
+    and a bundle saying 100% over five went on saying it.
+    """
+    errors: List[str] = []
+    expected = {str(i["id"]): i for i in derived["items"] if i.get("id")}
+    actual = {str(i["id"]): i for i in holdout if i.get("id")}
+
+    if len(actual) != len(holdout):
+        errors.append(
+            "some holdout observations carry no id, so they cannot be "
+            "matched against the eval run that is supposed to have produced "
+            "them.")
+        return errors
+
+    if set(expected) != set(actual):
+        only_bundle = sorted(set(actual) - set(expected))
+        only_run = sorted(set(expected) - set(actual))
+        errors.append(
+            "the holdout and the eval run cover different items.\n"
+            f"    only in the bundle: {only_bundle or 'none'}\n"
+            f"    only in the run:    {only_run or 'none'}")
+        return errors
+
+    disqualified = {i: why for why, ids in
+                    (("no answer recorded", derived["missing"]),
+                     ("no judge named", derived["unjudged"]),
+                     ("judge was not blind", derived["not_blind"]))
+                    for i in ids}
+
+    overstated, differing = [], []
+    for item_id, want in expected.items():
+        got = actual[item_id]
+        if _triple(got) == _triple(want):
+            continue
+        if item_id in disqualified:
+            overstated.append(f"{item_id} ({disqualified[item_id]})")
+        else:
+            differing.append(item_id)
+
+    if overstated:
+        errors.append(
+            "these holdout observations state an outcome the harness "
+            "declined to measure:\n    " + "\n    ".join(sorted(overstated)))
+    if differing:
+        errors.append(
+            "these holdout observations disagree with the eval run: "
+            f"{sorted(differing)}")
+
+    # Every per-seat observation needs an id here. Skipping the unidentified
+    # ones left the hole this check was added to close: drop the id from an
+    # observation, file it under another seat, and the profile tells a reader
+    # to trust a different seat while the gate passes. The aggregate fallback
+    # only warns, so "unverifiable" was reading as "fine".
+    seat_of = {str(i["id"]): i.get("seat") for i in derived["items"]}
+    unidentified, misseated, unassigned = [], [], []
+    seen_ids = set()
+    for seat, items in by_seat.items():
+        for position, item in enumerate(items):
+            item_id = str(item.get("id") or "")
+            if not item_id:
+                unidentified.append(f"{seat}[{position}]")
+                continue
+            seen_ids.add(item_id)
+            if item_id not in seat_of:
+                unassigned.append(item_id)
+            elif seat_of[item_id] is None:
+                unassigned.append(item_id)
+            elif seat_of[item_id] != seat:
+                misseated.append(f"{item_id}: bundle says {seat}, "
+                                 f"manifest says {seat_of[item_id]}")
+
+    if unidentified:
+        errors.append(
+            "these per-seat observations carry no id, so the manifest's seat "
+            "assignment cannot be checked against them: "
+            f"{sorted(unidentified)}")
+    if unassigned:
+        errors.append(
+            "the manifest gives these observations no seat, so nothing says "
+            f"which seat they belong in: {sorted(set(unassigned))}")
+    if misseated:
+        errors.append("these observations are filed under the wrong seat:\n"
+                      "    " + "\n    ".join(sorted(misseated)))
+
+    uncovered = sorted(set(expected) - seen_ids)
+    if uncovered and not unidentified:
+        errors.append(
+            "these observations are in the holdout and under no seat: "
+            f"{uncovered}")
+    return errors
+
+
 def check(holdout: List[Dict[str, Any]] | None,
           by_seat: Dict[str, List[Dict[str, Any]]] | None,
           disclosure: Dict[str, Any] | None,
-          scope: str | None) -> Verdict:
-    """Reconcile every stated figure against the one the code computes."""
+          scope: str | None,
+          derived: Dict[str, Any] | None = None) -> Verdict:
+    """Reconcile every stated figure against the one the code computes.
+
+    `derived` is `eval.suite.reconcile(manifest, run)` when the caller has
+    the run that produced these observations. Without it the observations
+    are taken as given, which the verdict says rather than implying they
+    were checked.
+    """
     errors: List[str] = []
     warnings: List[str] = []
 
@@ -194,6 +316,11 @@ def check(holdout: List[Dict[str, Any]] | None,
             "totals unchanged while reversing which seat the profile tells a "
             "reader to trust, and nothing here can see it. Give each "
             "observation the id of its eval item to close that.")
+
+    if derived is None:
+        warnings.append(NO_EVAL_RUN)
+    else:
+        errors.extend(_against_the_run(holdout, by_seat, derived))
 
     whole = _observations(holdout)
     slices = _observations(flat)

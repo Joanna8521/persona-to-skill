@@ -79,6 +79,8 @@ def test_the_commands_in_the_readme_work():
         assert evaluated.returncode == 0, evaluated.stdout + evaluated.stderr
 
         gated = _cli("gates", "--corpus", str(corpus),
+                     "--eval-manifest", "examples/end-to-end/eval-manifest.json",
+                     "--eval-run", "examples/end-to-end/eval-run.json",
                      "examples/end-to-end/bundle.json", cwd=ROOT)
         assert gated.returncode == 0, gated.stdout + gated.stderr
         # Every gate, not nine of them. The count was written as "9/9" and
@@ -89,6 +91,8 @@ def test_the_commands_in_the_readme_work():
         assert passed.group(1) == passed.group(2), passed.group(0)
 
         packaged = _cli("package", "--corpus", str(corpus), "--out", str(out),
+                        "--eval-manifest", "examples/end-to-end/eval-manifest.json",
+                        "--eval-run", "examples/end-to-end/eval-run.json",
                         "examples/end-to-end/bundle.json", cwd=ROOT)
         assert packaged.returncode == 0, packaged.stdout + packaged.stderr
         zips = list(out.glob("*.zip"))
@@ -130,6 +134,8 @@ def test_the_readme_archive_listing_matches_the_archive_exactly():
              "--subject", "A. Example", "--tier", "T1",
              "--corpus", str(corpus), cwd=ROOT)
         _cli("package", "--corpus", str(corpus), "--out", str(out),
+             "--eval-manifest", "examples/end-to-end/eval-manifest.json",
+             "--eval-run", "examples/end-to-end/eval-run.json",
              "examples/end-to-end/bundle.json", cwd=ROOT)
         archive = next(iter(out.glob("*.zip")))
         packaged = sorted(zipfile.ZipFile(archive).namelist())
@@ -193,6 +199,8 @@ def test_the_readme_reports_every_warning_the_run_produced():
              "--subject", "A. Example", "--tier", "T1",
              "--corpus", str(corpus), cwd=ROOT)
         gated = _cli("gates", "--corpus", str(corpus),
+                     "--eval-manifest", "examples/end-to-end/eval-manifest.json",
+                     "--eval-run", "examples/end-to-end/eval-run.json",
                      "examples/end-to-end/bundle.json", cwd=ROOT)
 
     warned = sorted(_warned_gates(gated.stdout))
