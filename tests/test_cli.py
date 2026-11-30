@@ -507,6 +507,46 @@ def test_a_corrupt_corpus_manifest_is_input_not_a_traceback():
     assert isinstance(code, str) and "not source records" in code, code
 
 
+def test_a_duplicate_source_id_in_the_corpus_manifest_is_refused():
+    """A dict keeps the last record for a repeated id, so a later T1
+    self-written entry hid an earlier T3 ghostwritten one and the policy
+    check read the tier it was never meant to see. Two records for one id
+    is ambiguous metadata, and the answer to that is not to pick one."""
+    corpus = tmp_dir()
+    run(["import", str(EXAMPLE / "records.json"), "--subject", "A. Example",
+         "--tier", "T1", "--corpus", corpus])
+
+    path = Path(corpus) / "manifest.json"
+    records = json.loads(path.read_text(encoding="utf-8"))
+    original = next(r for r in records if r["id"] == "s2")
+    hidden = dict(original, tier="T3", authorship="ghostwritten")
+    path.write_text(json.dumps([hidden] + records), encoding="utf-8")
+
+    code = exits_non_zero(["gates", "--corpus", corpus,
+                           "--eval-manifest", str(EXAMPLE / "eval-manifest.json"),
+                           "--eval-run", str(EXAMPLE / "eval-run.json"),
+                           str(EXAMPLE / "bundle.json")])
+    assert isinstance(code, str) and "more than once" in code, code
+    assert "s2" in code, code
+
+
+def test_the_corpus_is_sanitised_before_the_eval_preflight_reads_it():
+    """anchor_manifest reads every cited source, and `_derived` runs before
+    run_gates, so a hand-placed file over the size limit was read in full
+    before the guard that exists to stop exactly that got its turn."""
+    corpus = tmp_dir()
+    run(["import", str(EXAMPLE / "records.json"), "--subject", "A. Example",
+         "--tier", "T1", "--corpus", corpus])
+    oversized = Path(corpus) / "s2.txt"
+    oversized.write_text("x" * (9 * 1024 * 1024), encoding="utf-8")
+
+    code = exits_non_zero(["gates", "--corpus", corpus,
+                           "--eval-manifest", str(EXAMPLE / "eval-manifest.json"),
+                           "--eval-run", str(EXAMPLE / "eval-run.json"),
+                           str(EXAMPLE / "bundle.json")])
+    assert isinstance(code, str) and "A-sanitize" in code, code
+
+
 if __name__ == "__main__":
     import sys
     sys.exit(_base.run_module(dict(globals())))

@@ -23,12 +23,13 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any, List
 
 from ._console import force_utf8
 from .contract import SOURCE_TIERS
-from .collect import fetch, importer
+from .collect import fetch, importer, sanitize
 from .deliver import package
 from .gates import consent, holdout
 from . import eval as evaluation
@@ -190,13 +191,39 @@ def _derived(args, bundle=None):
     # being absent from the bundle that publishes it. Authorship went
     # unchecked too, so a ghostwritten passage could stand as `subject_said`.
     cited = sorted({str(m["source_id"]) for m in manifest if m.get("source_id")})
-    known = {str(s.get("id")): s for s in _corpus_sources(args.corpus)}
+
+    # A dict comprehension keeps the last record for a repeated id, so a
+    # later T1 self-written entry would hide an earlier T3 ghostwritten one
+    # and this check would read the tier it was never meant to see. Two
+    # records for one id is ambiguous metadata, and the answer to ambiguous
+    # metadata is not to pick one.
+    records = _corpus_sources(args.corpus)
+    counted = Counter(str(s.get("id")) for s in records)
+    duplicated = sorted(i for i, n in counted.items() if n > 1)
+    if duplicated:
+        raise SystemExit(
+            f"the corpus manifest describes these source ids more than once, "
+            f"so their tier and authorship are ambiguous: {duplicated}")
+    known = {str(s.get("id")): s for s in records}
     missing = [s for s in cited if s not in known]
     if missing:
         raise SystemExit(
             f"the eval manifest cites sources the corpus manifest does not "
             f"describe, so their tier and authorship cannot be checked: "
             f"{missing}")
+
+    # A-sanitize before anything reads a corpus file. anchor_manifest reads
+    # every cited source, and `_derived` runs before run_gates, so a
+    # hand-placed file over the 8 MB limit was read in full before the guard
+    # that exists to stop exactly that got its turn. The gate is reused
+    # rather than its limit copied: a second size check would drift from the
+    # first, and in the direction that makes a corpus easier to accept.
+    clean = sanitize.check(args.corpus)
+    if not clean.passed:
+        print("  the corpus the eval manifest reads, through A-sanitize:")
+        _print_verdicts([clean])
+        raise SystemExit("the corpus did not pass A-sanitize, so nothing "
+                         "should be reading it yet.")
 
     eval_sources = [known[s] for s in cited]
     # The bundle's own consent record, which is what G1 reads for the
