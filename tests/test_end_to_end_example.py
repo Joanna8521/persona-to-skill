@@ -13,6 +13,7 @@ because a hand-written copy of a frozen constant drifts the moment the
 constant moves.
 """
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -80,7 +81,12 @@ def test_the_commands_in_the_readme_work():
         gated = _cli("gates", "--corpus", str(corpus),
                      "examples/end-to-end/bundle.json", cwd=ROOT)
         assert gated.returncode == 0, gated.stdout + gated.stderr
-        assert "9/9 gates passed" in gated.stdout, gated.stdout
+        # Every gate, not nine of them. The count was written as "9/9" and
+        # broke the moment a tenth gate existed, which is the same hardcoded
+        # figure this file exists to stop appearing in prose.
+        passed = re.search(r"(\d+)/(\d+) gates passed", gated.stdout)
+        assert passed, gated.stdout
+        assert passed.group(1) == passed.group(2), passed.group(0)
 
         packaged = _cli("package", "--corpus", str(corpus), "--out", str(out),
                         "examples/end-to-end/bundle.json", cwd=ROOT)
