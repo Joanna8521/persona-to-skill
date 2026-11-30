@@ -30,7 +30,7 @@ from ._console import force_utf8
 from .contract import SOURCE_TIERS
 from .collect import fetch, importer
 from .deliver import package
-from .gates import holdout
+from .gates import consent, holdout
 from . import eval as evaluation
 from . import validate_punct
 
@@ -123,6 +123,27 @@ def cmd_import(args) -> int:
 
 # ── gates ───────────────────────────────────────────────
 
+def _corpus_sources(corpus_dir):
+    """What `import` recorded about each source it wrote.
+
+    The tier and authorship of a source live here, not in the bundle, and
+    the eval manifest's sources are usually not the bundle's.
+    """
+    path = Path(corpus_dir) / "manifest.json"
+    if not path.exists():
+        raise SystemExit(
+            f"{path} is not there, so the tier and authorship of the eval "
+            f"manifest's sources cannot be checked. Import the corpus with "
+            f"`persona-to-skill import` rather than placing files by hand.")
+    try:
+        records = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"{path}: not valid JSON: {exc}") from None
+    if not isinstance(records, list):
+        raise SystemExit(f"{path}: expected a list of sources")
+    return records
+
+
 def _derived(args):
     """The eval run these holdout observations came from, if given.
 
@@ -152,14 +173,46 @@ def _derived(args):
     except suite.EvalError as exc:
         raise SystemExit(str(exc)) from None
 
+    # The sources the eval manifest rests on, from the corpus manifest that
+    # `import` wrote. They are usually NOT the bundle's sources: a holdout
+    # drawn from material the reconstruction cites is not held back, so the
+    # worked example's twelve questions rest entirely on s2, s5 and s7 while
+    # the bundle cites s1 and s9.
+    #
+    # G1-consent reads `bundle.sources`, so until now those three went
+    # through no tier check at all. A forbidden T3 source, or a T0 one whose
+    # consent was never recorded, could underpin the whole measurement while
+    # being absent from the bundle that publishes it. Authorship went
+    # unchecked too, so a ghostwritten passage could stand as `subject_said`.
+    cited = sorted({str(m["source_id"]) for m in manifest if m.get("source_id")})
+    known = {str(s.get("id")): s for s in _corpus_sources(args.corpus)}
+    missing = [s for s in cited if s not in known]
+    if missing:
+        raise SystemExit(
+            f"the eval manifest cites sources the corpus manifest does not "
+            f"describe, so their tier and authorship cannot be checked: "
+            f"{missing}")
+
+    eval_sources = [known[s] for s in cited]
+    consented = consent.check(eval_sources,
+                              Path(args.consent) if getattr(args, "consent", None)
+                              else None)
+    if not consented.passed:
+        print("  the sources the eval manifest rests on, through G1:")
+        _print_verdicts([consented])
+        raise SystemExit("the eval manifest rests on sources this policy "
+                         "does not allow, so the run it scores cannot "
+                         "support the bundle.")
+
     # The same anchoring `eval --corpus` does, for the same reason, because
     # otherwise the two commands disagree about the same pair: `eval` refuses
     # a manifest whose ground truth is not in the corpus, while `gates` and
     # `package` accepted it and shipped. That is the defect this whole change
-    # exists to close, reappearing one level up.
-    verdict = suite.anchor_manifest(manifest, args.corpus)
+    # exists to close, reappearing one level up. The sources go with it, so
+    # G2 applies its authorship rule to the ground truth as to any claim.
+    verdict = suite.anchor_manifest(manifest, args.corpus, eval_sources)
     if not verdict.passed:
-        print("  the eval manifest's ground truth, through G2:")
+        print("  the eval manifest's ground truth, through G1 and G2:")
         _print_verdicts([verdict])
         raise SystemExit("the ground truth is not anchored in this corpus, "
                          "so the run it scores cannot support the bundle.")
@@ -189,8 +242,22 @@ def cmd_package(args) -> int:
     if not isinstance(bundle, dict):
         raise SystemExit(f"{args.bundle}: expected a JSON object")
 
+    # The eval pair is checked before packaging starts, and a failure there
+    # exits without reaching package.run. That skipped the stale-archive
+    # warning, so a run that refused for a bad eval pair left an archive from
+    # an earlier run sitting in the output directory with nothing saying it
+    # was not this build. The preflight carries the same warning now.
+    try:
+        derived = _derived(args)
+    except SystemExit as exc:
+        stale = package.existing_archive(bundle, Path(args.out))
+        if stale is not None:
+            print(f"\n  nothing was written, and {stale.name} is still in "
+                  f"{args.out} from an earlier run. It is NOT this bundle.")
+        raise exc
+
     zip_path, verdicts, errors = package.run(bundle, args.corpus, args.out,
-                                             _derived(args))
+                                             derived)
     _print_verdicts(verdicts)
     if errors:
         print()

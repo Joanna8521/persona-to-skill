@@ -360,6 +360,79 @@ def test_the_example_passes_with_its_own_eval_pair():
     assert code == 0, out
 
 
+def test_the_eval_manifests_own_sources_go_through_g1():
+    """The holdout rests on sources the bundle does not cite, by design: a
+    holdout drawn from material the reconstruction quotes is not held back.
+    The example's twelve questions rest on s2, s5 and s7 while the bundle
+    cites s1 and s9.
+
+    G1-consent reads `bundle.sources`, so those three went through no tier
+    check at all. A forbidden T3 source could underpin the whole measurement
+    while being absent from the bundle that publishes it.
+    """
+    corpus = tmp_dir()
+    code, _ = run(["import", str(EXAMPLE / "records.json"),
+                   "--subject", "A. Example", "--tier", "T3",
+                   "--corpus", corpus])
+    assert code == 0
+
+    exit_code = exits_non_zero(["gates", "--corpus", corpus,
+                                "--eval-manifest", str(EXAMPLE / "eval-manifest.json"),
+                                "--eval-run", str(EXAMPLE / "eval-run.json"),
+                                str(EXAMPLE / "bundle.json")])
+    assert isinstance(exit_code, str) and "does not allow" in exit_code, exit_code
+
+
+def test_a_manifest_citing_a_source_the_corpus_does_not_describe_is_refused():
+    """Without the corpus manifest's record there is no tier and no
+    authorship to check, which is not the same as having checked them."""
+    corpus = tmp_dir()
+    run(["import", str(EXAMPLE / "records.json"), "--subject", "A. Example",
+         "--tier", "T1", "--corpus", corpus])
+    (Path(corpus) / "manifest.json").write_text("[]", encoding="utf-8")
+
+    code = exits_non_zero(["gates", "--corpus", corpus,
+                           "--eval-manifest", str(EXAMPLE / "eval-manifest.json"),
+                           "--eval-run", str(EXAMPLE / "eval-run.json"),
+                           str(EXAMPLE / "bundle.json")])
+    assert isinstance(code, str) and "cannot be checked" in code, code
+
+
+def test_a_preflight_failure_still_names_the_stale_archive():
+    """`_derived` runs before package.run, so its SystemExit skipped the
+    stale-archive warning: a refusal for a bad eval pair left an earlier
+    archive in the output directory with nothing saying it was not this
+    build."""
+    corpus = tmp_dir()
+    out = tmp_dir()
+    run(["import", str(EXAMPLE / "records.json"), "--subject", "A. Example",
+         "--tier", "T1", "--corpus", corpus])
+    code, _ = run(["package", "--corpus", corpus, "--out", out,
+                   "--eval-manifest", str(EXAMPLE / "eval-manifest.json"),
+                   "--eval-run", str(EXAMPLE / "eval-run.json"),
+                   str(EXAMPLE / "bundle.json")])
+    assert code == 0
+    assert list(Path(out).glob("*.zip"))
+
+    bad = Path(tmp_dir()) / "bad.json"
+    bad.write_text("{ not json", encoding="utf-8")
+    buf = io.StringIO()
+    refused = None
+    try:
+        with contextlib.redirect_stdout(buf):
+            cli.main(["package", "--corpus", corpus, "--out", out,
+                      "--eval-manifest", str(bad),
+                      "--eval-run", str(EXAMPLE / "eval-run.json"),
+                      str(EXAMPLE / "bundle.json")])
+    except SystemExit as exc:
+        refused = exc
+    # Bound and asserted rather than passed over: swallowing it would have
+    # let this test go green if packaging had quietly succeeded on a
+    # malformed manifest, which is the opposite of what it checks.
+    assert refused is not None, "a malformed manifest did not stop packaging"
+    assert "NOT this bundle" in buf.getvalue(), buf.getvalue()
+
+
 if __name__ == "__main__":
     import sys
     sys.exit(_base.run_module(dict(globals())))

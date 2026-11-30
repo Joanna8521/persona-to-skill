@@ -245,7 +245,7 @@ def write_zip(rendered: Dict[str, str], inner: str, out_path: Path) -> List[str]
     return errs
 
 
-def _existing_archive(bundle: Dict[str, Any], out_dir: Path) -> Optional[Path]:
+def existing_archive(bundle: Dict[str, Any], out_dir: Path) -> Optional[Path]:
     """The archive this bundle WOULD have been written to, if it is there."""
     version = str(bundle.get("version") or "").strip()
     if not version:
@@ -285,7 +285,7 @@ def run(bundle: Dict[str, Any], corpus_dir: str | Path,
         # still sitting there and looks exactly like a build of this bundle.
         # Deleting it would destroy an artifact the user may still want, so
         # it is named instead.
-        stale = _existing_archive(bundle, out_dir)
+        stale = existing_archive(bundle, out_dir)
         if stale is not None:
             errors.append(
                 f"nothing was written, and {stale.name} is still in "
