@@ -59,14 +59,20 @@ options:
 ## `gates`
 
 ```
-usage: persona-to-skill gates [-h] --corpus DIR bundle
+usage: persona-to-skill gates [-h] --corpus DIR [--eval-manifest FILE]
+                              [--eval-run FILE]
+                              bundle
 
 positional arguments:
-  bundle        bundle JSON
+  bundle                bundle JSON
 
 options:
-  -h, --help    show this help message and exit
+  -h, --help            show this help message and exit
   --corpus DIR
+  --eval-manifest FILE  the eval manifest these holdout observations answer
+  --eval-run FILE       the recorded run that produced them; with the
+                        manifest, B-reconcile requires the bundle to state
+                        what the harness measured
 ```
 
 ## `import`
@@ -90,15 +96,21 @@ options:
 ## `package`
 
 ```
-usage: persona-to-skill package [-h] --corpus DIR --out DIR bundle
+usage: persona-to-skill package [-h] --corpus DIR --out DIR
+                                [--eval-manifest FILE] [--eval-run FILE]
+                                bundle
 
 positional arguments:
-  bundle        bundle JSON
+  bundle                bundle JSON
 
 options:
-  -h, --help    show this help message and exit
+  -h, --help            show this help message and exit
   --corpus DIR
   --out DIR
+  --eval-manifest FILE  the eval manifest these holdout observations answer
+  --eval-run FILE       the recorded run that produced them; with the
+                        manifest, B-reconcile requires the bundle to state
+                        what the harness measured
 ```
 
 ## `punct`
