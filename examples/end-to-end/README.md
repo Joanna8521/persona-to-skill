@@ -112,7 +112,7 @@ for reasons that are not defects.
 
 ## What the gates said, including every warning
 
-All nine passed, and five of them passed while saying something a reader
+All ten passed, and five of them passed while saying something a reader
 should know. The warnings are the interesting part, and all five are here: a
 transcript that quietly drops one is not a transcript.
 
@@ -122,15 +122,26 @@ transcript that quietly drops one is not a transcript.
 | `B-profile` | only the `oppose` seat is claimable, which is a normal result worth stating plainly |
 | `G4-holdout` | the consensus pool was 43% over 7 items, reported but not gated: a model with no reconstruction also answers those |
 | `G2-anchor` | 1 claim is marked `inference` and exempt from the quote check, "and `G3` verifies that the output labels them" |
-| `G3-disclosure` | "output contains inference labels; confirm each is attached to a claim" |
+| `G3-disclosure` | 1 claim marked `inference`, "each labelled in the output and verified here" |
 
 Those last two rows quote the gates verbatim, and the clause quoted from
-`G2-anchor` is not true today. `G3` does not check each inference claim's
-label: it warns when the word `inference` occurs anywhere in the rendered
-skill, and says nothing at all when it is absent, so an unlabelled inference
-passes silently. The claim appears in `anchor.py` as well as in the gate's
-output. Both are being fixed separately; this example states what the tool
-does now rather than what its own warning says it does.
+`G2-anchor` was not true when this example was written. `G3` warned when the
+word `inference` occurred anywhere in the rendered skill and said nothing at
+all when it was absent, which is exactly the unlabelled case, while
+`anchor.py` and the gate's own output both told the reader G3 verified the
+labels. It verifies them now, and the two warnings above say the same thing
+from both ends.
+
+`B-reconcile` is the tenth gate and is silent here, which is worth a word
+because it is not silent by default. It compares `holdout`,
+`holdout_by_seat` and the figure in the disclosure against the holdout the
+code scores. Without ids on the observations it passes with a warning: the
+totals reconcile, but moving an observation from one seat to another leaves
+those totals unchanged while reversing which seat the profile tells a reader
+to trust, and nothing can see it. The observations here carry the id of
+their eval item, so the comparison is exact and the warning is gone. An
+example that ignored the advice its own gate prints would be worth less than
+no example.
 
 The holdout is twelve items, five of them divergent from a no-reconstruction
 baseline. The reconstruction fills two seats, `oppose` and `evidence`, and

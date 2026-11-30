@@ -101,50 +101,62 @@
   ],
   "holdout": [
     {
+      "id": "q1",
       "aligned": true,
       "baseline_aligned": false
     },
     {
+      "id": "q2",
       "aligned": true,
       "baseline_aligned": false
     },
     {
+      "id": "q3",
       "aligned": true,
       "baseline_aligned": false
     },
     {
+      "id": "q4",
       "aligned": true,
       "baseline_aligned": false
     },
     {
+      "id": "q5",
       "aligned": true,
       "baseline_aligned": false
     },
     {
+      "id": "q6",
       "aligned": true,
       "baseline_aligned": true
     },
     {
+      "id": "q7",
       "aligned": true,
       "baseline_aligned": true
     },
     {
+      "id": "q8",
       "aligned": true,
       "baseline_aligned": true
     },
     {
+      "id": "q9",
       "aligned": false,
       "baseline_aligned": true
     },
     {
+      "id": "q10",
       "aligned": false,
       "baseline_aligned": true
     },
     {
+      "id": "q11",
       "aligned": false,
       "baseline_aligned": true
     },
     {
+      "id": "q12",
       "aligned": false,
       "baseline_aligned": true
     }
@@ -152,54 +164,66 @@
   "holdout_by_seat": {
     "oppose": [
       {
+        "id": "q1",
         "aligned": true,
         "baseline_aligned": false
       },
       {
+        "id": "q2",
         "aligned": true,
         "baseline_aligned": false
       },
       {
+        "id": "q3",
         "aligned": true,
         "baseline_aligned": false
       },
       {
+        "id": "q4",
         "aligned": true,
         "baseline_aligned": false
       },
       {
+        "id": "q5",
         "aligned": true,
         "baseline_aligned": false
       }
     ],
     "evidence": [
       {
+        "id": "q6",
         "aligned": true,
         "baseline_aligned": true
       },
       {
+        "id": "q7",
         "aligned": true,
         "baseline_aligned": true
       },
       {
+        "id": "q8",
         "aligned": true,
         "baseline_aligned": true
       }
     ],
     "decompose": [
       {
+        "id": "q9",
         "aligned": false,
         "baseline_aligned": true
       },
       {
+        "id": "q10",
         "aligned": false,
         "baseline_aligned": true
       },
       {
+        "id": "q11",
         "aligned": false,
         "baseline_aligned": true
       },
       {
+        "id": "q12",
         "aligned": false,
         "baseline_aligned": true
       }
