@@ -131,16 +131,39 @@ def _derived(args):
     against, and quietly ignoring one of them would be a flag that looks
     like it did something.
     """
-    manifest = getattr(args, "eval_manifest", None)
-    run = getattr(args, "eval_run", None)
-    if manifest is None and run is None:
+    manifest_path = getattr(args, "eval_manifest", None)
+    run_path = getattr(args, "eval_run", None)
+    if manifest_path is None and run_path is None:
         return None
-    if manifest is None or run is None:
+    if manifest_path is None or run_path is None:
         raise SystemExit("--eval-manifest and --eval-run go together: "
                          "a run without its manifest has no ground truth, "
                          "and a manifest without a run has no answers.")
+
     from .eval import suite  # noqa: PLC0415
-    return suite.reconcile(suite.load_manifest(manifest), suite.load_run(run))
+
+    # A bad path or malformed JSON is ordinary bad input. `eval` turns
+    # EvalError into a message; these flags raised a traceback instead, which
+    # reads as a defect in the tool rather than in the file.
+    try:
+        manifest = suite.load_manifest(manifest_path)
+        run = suite.load_run(run_path)
+        reconciled = suite.reconcile(manifest, run)
+    except suite.EvalError as exc:
+        raise SystemExit(str(exc)) from None
+
+    # The same anchoring `eval --corpus` does, for the same reason, because
+    # otherwise the two commands disagree about the same pair: `eval` refuses
+    # a manifest whose ground truth is not in the corpus, while `gates` and
+    # `package` accepted it and shipped. That is the defect this whole change
+    # exists to close, reappearing one level up.
+    verdict = suite.anchor_manifest(manifest, args.corpus)
+    if not verdict.passed:
+        print("  the eval manifest's ground truth, through G2:")
+        _print_verdicts([verdict])
+        raise SystemExit("the ground truth is not anchored in this corpus, "
+                         "so the run it scores cannot support the bundle.")
+    return reconciled
 
 
 def cmd_gates(args) -> int:

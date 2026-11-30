@@ -197,17 +197,47 @@ def _against_the_run(holdout: List[Dict[str, Any]],
             "these holdout observations disagree with the eval run: "
             f"{sorted(differing)}")
 
+    # Every per-seat observation needs an id here. Skipping the unidentified
+    # ones left the hole this check was added to close: drop the id from an
+    # observation, file it under another seat, and the profile tells a reader
+    # to trust a different seat while the gate passes. The aggregate fallback
+    # only warns, so "unverifiable" was reading as "fine".
     seat_of = {str(i["id"]): i.get("seat") for i in derived["items"]}
-    misseated = []
+    unidentified, misseated, unassigned = [], [], []
+    seen_ids = set()
     for seat, items in by_seat.items():
-        for item in items:
+        for position, item in enumerate(items):
             item_id = str(item.get("id") or "")
-            if item_id and seat_of.get(item_id) not in (None, seat):
+            if not item_id:
+                unidentified.append(f"{seat}[{position}]")
+                continue
+            seen_ids.add(item_id)
+            if item_id not in seat_of:
+                unassigned.append(item_id)
+            elif seat_of[item_id] is None:
+                unassigned.append(item_id)
+            elif seat_of[item_id] != seat:
                 misseated.append(f"{item_id}: bundle says {seat}, "
                                  f"manifest says {seat_of[item_id]}")
+
+    if unidentified:
+        errors.append(
+            "these per-seat observations carry no id, so the manifest's seat "
+            "assignment cannot be checked against them: "
+            f"{sorted(unidentified)}")
+    if unassigned:
+        errors.append(
+            "the manifest gives these observations no seat, so nothing says "
+            f"which seat they belong in: {sorted(set(unassigned))}")
     if misseated:
         errors.append("these observations are filed under the wrong seat:\n"
                       "    " + "\n    ".join(sorted(misseated)))
+
+    uncovered = sorted(set(expected) - seen_ids)
+    if uncovered and not unidentified:
+        errors.append(
+            "these observations are in the holdout and under no seat: "
+            f"{uncovered}")
     return errors
 
 

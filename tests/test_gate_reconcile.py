@@ -451,5 +451,34 @@ def test_a_seat_the_manifest_does_not_assign_blocks():
     assert any("wrong seat" in e for e in v.errors), v.errors
 
 
+def test_a_per_seat_observation_without_an_id_blocks_once_the_run_is_given():
+    """Dropping the id let the seat check skip the item while the aggregate
+    fallback only warned, so "unverifiable" read as "fine": file the
+    unidentified observation under another seat and the profile told a
+    reader to trust a different seat with the gate passing."""
+    bundle = _example_bundle()
+    by_seat = {k: [dict(x) for x in v]
+               for k, v in bundle["holdout_by_seat"].items()}
+    moved = by_seat["oppose"].pop()
+    moved.pop("id", None)
+    by_seat.setdefault("evidence", []).append(moved)
+
+    v = reconcile.check(bundle["holdout"], by_seat, bundle["disclosure"],
+                        "PUBLISHED", _example_pair())
+    assert not v.passed
+    assert any("carry no id" in e for e in v.errors), v.errors
+
+
+def test_an_observation_under_no_seat_blocks():
+    bundle = _example_bundle()
+    by_seat = {k: [dict(x) for x in v]
+               for k, v in bundle["holdout_by_seat"].items()}
+    by_seat["oppose"].pop()
+    v = reconcile.check(bundle["holdout"], by_seat, bundle["disclosure"],
+                        "PUBLISHED", _example_pair())
+    assert not v.passed
+    assert any("under no seat" in e for e in v.errors), v.errors
+
+
 if __name__ == "__main__":
     sys.exit(_base.run_module(dict(globals())))

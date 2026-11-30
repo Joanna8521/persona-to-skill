@@ -291,6 +291,75 @@ def test_punct_ignores_english_prose_outside_the_chinese_scope():
     assert "0 under the Chinese typography rule" in out, out
 
 
+# ── the eval pair the gates can be given ────────────────
+
+EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "end-to-end"
+
+
+def _corpus(where):
+    """The worked example's corpus, imported into `where`."""
+    code, _ = run(["import", str(EXAMPLE / "records.json"),
+                   "--subject", "A. Example", "--tier", "T1",
+                   "--corpus", where])
+    assert code == 0
+    return where
+
+
+def test_a_bad_eval_file_is_a_message_not_a_traceback():
+    """`eval` turns EvalError into a message; these flags raised a traceback,
+    which reads as a defect in the tool rather than in the file."""
+    tmp = tmp_dir()
+    bad = Path(tmp) / "bad.json"
+    bad.write_text("{ not json", encoding="utf-8")
+    code = exits_non_zero(["gates", "--corpus", _corpus(tmp_dir()),
+                           "--eval-manifest", str(bad),
+                           "--eval-run", str(EXAMPLE / "eval-run.json"),
+                           str(EXAMPLE / "bundle.json")])
+    assert isinstance(code, str) and "not valid JSON" in code, code
+
+
+def test_one_eval_flag_without_the_other_is_refused():
+    """A run without its manifest has no ground truth, and a manifest
+    without a run has no answers. Accepting one alone would be a flag that
+    looks like it did something."""
+    code = exits_non_zero(["gates", "--corpus", _corpus(tmp_dir()),
+                           "--eval-run", str(EXAMPLE / "eval-run.json"),
+                           str(EXAMPLE / "bundle.json")])
+    assert isinstance(code, str) and "go together" in code, code
+
+
+def test_an_unanchored_manifest_stops_gates_as_it_stops_eval():
+    """`eval --corpus` refuses a manifest whose ground truth is not in the
+    corpus. `gates` accepted the same pair and would have packaged: the same
+    disagreement between two commands that these flags exist to end."""
+    corpus = _corpus(tmp_dir())
+    manifest = json.loads(
+        (EXAMPLE / "eval-manifest.json").read_text(encoding="utf-8"))
+    for item in manifest["items"]:
+        item["subject_said"] = "this sentence appears in no source at all"
+    path = Path(tmp_dir()) / "unanchored.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    evaluated, _ = run(["eval", str(path),
+                        "--run", str(EXAMPLE / "eval-run.json"),
+                        "--corpus", corpus])
+    assert evaluated == 1
+
+    code = exits_non_zero(["gates", "--corpus", corpus,
+                           "--eval-manifest", str(path),
+                           "--eval-run", str(EXAMPLE / "eval-run.json"),
+                           str(EXAMPLE / "bundle.json")])
+    assert isinstance(code, str) and "not anchored" in code, code
+
+
+def test_the_example_passes_with_its_own_eval_pair():
+    code, out = run(["gates", "--corpus", _corpus(tmp_dir()),
+                     "--eval-manifest", str(EXAMPLE / "eval-manifest.json"),
+                     "--eval-run", str(EXAMPLE / "eval-run.json"),
+                     str(EXAMPLE / "bundle.json")])
+    assert code == 0, out
+
+
 if __name__ == "__main__":
     import sys
     sys.exit(_base.run_module(dict(globals())))
