@@ -123,6 +123,26 @@ def cmd_import(args) -> int:
 
 # ── gates ───────────────────────────────────────────────
 
+def _derived(args):
+    """The eval run these holdout observations came from, if given.
+
+    Both halves or neither: a manifest without a run, or a run without the
+    manifest it answers, cannot produce the join that B-reconcile compares
+    against, and quietly ignoring one of them would be a flag that looks
+    like it did something.
+    """
+    manifest = getattr(args, "eval_manifest", None)
+    run = getattr(args, "eval_run", None)
+    if manifest is None and run is None:
+        return None
+    if manifest is None or run is None:
+        raise SystemExit("--eval-manifest and --eval-run go together: "
+                         "a run without its manifest has no ground truth, "
+                         "and a manifest without a run has no answers.")
+    from .eval import suite  # noqa: PLC0415
+    return suite.reconcile(suite.load_manifest(manifest), suite.load_run(run))
+
+
 def cmd_gates(args) -> int:
     """Every gate, without packaging. This is the CI-shaped command."""
     bundle = _load_json(args.bundle)
@@ -130,7 +150,8 @@ def cmd_gates(args) -> int:
         raise SystemExit(f"{args.bundle}: expected a JSON object")
 
     rendered = package.render.render_all(bundle)
-    verdicts = package.run_gates(bundle, Path(args.corpus), rendered)
+    verdicts = package.run_gates(bundle, Path(args.corpus), rendered,
+                                 _derived(args))
     _print_verdicts(verdicts)
 
     failed = [v for v in verdicts if not v.passed]
@@ -145,7 +166,8 @@ def cmd_package(args) -> int:
     if not isinstance(bundle, dict):
         raise SystemExit(f"{args.bundle}: expected a JSON object")
 
-    zip_path, verdicts, errors = package.run(bundle, args.corpus, args.out)
+    zip_path, verdicts, errors = package.run(bundle, args.corpus, args.out,
+                                             _derived(args))
     _print_verdicts(verdicts)
     if errors:
         print()
@@ -235,12 +257,24 @@ def build_parser() -> argparse.ArgumentParser:
     g = sub.add_parser("gates", help="run every gate on a bundle")
     g.add_argument("bundle", help="bundle JSON")
     g.add_argument("--corpus", required=True, metavar="DIR")
+    g.add_argument("--eval-manifest", metavar="FILE",
+                   help="the eval manifest these holdout observations answer")
+    g.add_argument("--eval-run", metavar="FILE",
+                   help="the recorded run that produced them; with the "
+                        "manifest, B-reconcile requires the bundle to state "
+                        "what the harness measured")
     g.set_defaults(func=cmd_gates)
 
     k = sub.add_parser("package", help="gate, then write the zip if every gate passed")
     k.add_argument("bundle", help="bundle JSON")
     k.add_argument("--corpus", required=True, metavar="DIR")
     k.add_argument("--out", required=True, metavar="DIR")
+    k.add_argument("--eval-manifest", metavar="FILE",
+                   help="the eval manifest these holdout observations answer")
+    k.add_argument("--eval-run", metavar="FILE",
+                   help="the recorded run that produced them; with the "
+                        "manifest, B-reconcile requires the bundle to state "
+                        "what the harness measured")
     k.set_defaults(func=cmd_package)
 
     e = sub.add_parser("eval", help="score a recorded run against an eval manifest")

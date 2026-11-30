@@ -111,6 +111,8 @@ GOOD_PROFILE = {"oppose": [{"aligned": True, "baseline_aligned": False}] * 5}
 
 # Each entry: a call that MUST be rejected, and why it must be.
 _DIVERGENT = [{"aligned": True, "baseline_aligned": False}]
+_IDENTIFIED = [{"id": "a", "aligned": True, "baseline_aligned": False},
+               {"id": "b", "aligned": True, "baseline_aligned": False}]
 _CONSENSUS = [{"aligned": True, "baseline_aligned": True}]
 
 BROKEN = [
@@ -234,6 +236,16 @@ BROKEN = [
     ("B-reconcile", "no per-seat holdout to reconcile",
      lambda: reconcile.check(_DIVERGENT * 5, None,
                              {"holdout_alignment": "100%"}, "PUBLISHED")),
+
+    ("B-reconcile", "a holdout stating what the eval run declined to measure",
+     lambda: reconcile.check(
+         [dict(x) for x in _IDENTIFIED],
+         {"oppose": [dict(x) for x in _IDENTIFIED]},
+         {"holdout_alignment": "100%"}, "PUBLISHED",
+         {"items": [{"id": "a", "seat": "oppose"},
+                    {"id": "b", "seat": "oppose"}],
+          "missing": [], "unjudged": [], "not_blind": ["a", "b"],
+          "judges": ["someone"]})),
 
     ("A-sanitize", "a corpus file carrying bidirectional overrides",
      lambda: sanitize.check(_bidi_corpus())),

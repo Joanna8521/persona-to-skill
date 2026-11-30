@@ -369,5 +369,87 @@ def test_the_exclusion_flag_itself_is_reconciled():
     assert "seen in extraction" in message, message
 
 
+# ── the eval run the observations came from ───────────
+
+EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "end-to-end"
+
+
+def _example_pair(**over):
+    """The worked example's manifest and run, with the run edited."""
+    import copy  # noqa: PLC0415
+    import json  # noqa: PLC0415
+
+    from persona_to_skill.eval import suite  # noqa: PLC0415
+
+    manifest = suite.load_manifest(EXAMPLE / "eval-manifest.json")
+    run = copy.deepcopy(json.loads(
+        (EXAMPLE / "eval-run.json").read_text(encoding="utf-8"))["items"])
+    for item in run:
+        item.update(over)
+    return suite.reconcile(manifest, run)
+
+
+def _example_bundle():
+    import json  # noqa: PLC0415
+    return json.loads((EXAMPLE / "bundle.json").read_text(encoding="utf-8"))
+
+
+def test_without_the_run_the_gate_says_the_observations_were_taken_as_given():
+    """`eval` refused to score a run whose every item was `blind: false` and
+    exited 1, while `package` produced an archive claiming 100% from the same
+    twelve observations. Nothing connected the two commands."""
+    v = reconcile.check(_h(), _seats(), GOOD_DISCLOSURE, "PUBLISHED")
+    assert v.passed
+    assert any("no eval run supplied" in w for w in v.warnings), v.warnings
+
+
+def test_with_the_run_the_example_reconciles():
+    bundle = _example_bundle()
+    v = reconcile.check(bundle["holdout"], bundle["holdout_by_seat"],
+                        bundle["disclosure"], "PUBLISHED", _example_pair())
+    assert v.passed, v.errors
+    assert not any("no eval run" in w for w in v.warnings)
+
+
+def test_an_outcome_the_harness_declined_to_measure_blocks():
+    """`suite.reconcile` strips `aligned` from an item that is missing,
+    unjudged or not blind, so G4 reads it as UNKNOWN. A hand-written holdout
+    skipped all of that."""
+    bundle = _example_bundle()
+    for over, why in (({"blind": False}, "judge was not blind"),
+                      ({"judged_by": ""}, "no judge named")):
+        v = reconcile.check(bundle["holdout"], bundle["holdout_by_seat"],
+                            bundle["disclosure"], "PUBLISHED",
+                            _example_pair(**over))
+        assert not v.passed, over
+        message = [e for e in v.errors if "declined to measure" in e]
+        assert message, v.errors
+        assert why in message[0], message[0]
+
+
+def test_an_observation_the_run_does_not_have_blocks():
+    bundle = _example_bundle()
+    holdout = bundle["holdout"] + [dict(DIV, id="q99")]
+    v = reconcile.check(holdout, bundle["holdout_by_seat"],
+                        bundle["disclosure"], "PUBLISHED", _example_pair())
+    assert not v.passed
+    assert any("cover different items" in e for e in v.errors), v.errors
+
+
+def test_a_seat_the_manifest_does_not_assign_blocks():
+    """The manifest gives each item its seat, so the bundle filing it
+    elsewhere is the swap that changes which seat a reader is told to
+    trust."""
+    bundle = _example_bundle()
+    by_seat = {k: [dict(x) for x in v]
+               for k, v in bundle["holdout_by_seat"].items()}
+    moved = by_seat["oppose"].pop()
+    by_seat.setdefault("evidence", []).append(moved)
+    v = reconcile.check(bundle["holdout"], by_seat, bundle["disclosure"],
+                        "PUBLISHED", _example_pair())
+    assert not v.passed
+    assert any("wrong seat" in e for e in v.errors), v.errors
+
+
 if __name__ == "__main__":
     sys.exit(_base.run_module(dict(globals())))
