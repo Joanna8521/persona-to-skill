@@ -141,10 +141,15 @@ def _corpus_sources(corpus_dir):
         raise SystemExit(f"{path}: not valid JSON: {exc}") from None
     if not isinstance(records, list):
         raise SystemExit(f"{path}: expected a list of sources")
+    bad = [i for i, r in enumerate(records) if not isinstance(r, dict)]
+    if bad:
+        raise SystemExit(f"{path}: entries {bad} are not source records. A "
+                         f"corrupted corpus manifest is bad input, not a "
+                         f"reason to raise AttributeError at the reader.")
     return records
 
 
-def _derived(args):
+def _derived(args, bundle=None):
     """The eval run these holdout observations came from, if given.
 
     Both halves or neither: a manifest without a run, or a run without the
@@ -194,12 +199,24 @@ def _derived(args):
             f"{missing}")
 
     eval_sources = [known[s] for s in cited]
-    consented = consent.check(eval_sources,
-                              Path(args.consent) if getattr(args, "consent", None)
-                              else None)
-    if not consented.passed:
+    # The bundle's own consent record, which is what G1 reads for the
+    # bundle's sources. Reaching for a --consent flag that no parser defines
+    # meant this always got None, so a T0 source with a perfectly good
+    # consent record passed the normal G1 check and was rejected here: the
+    # new check made legitimate T0 packaging impossible.
+    consent_path = (bundle or {}).get("consent_path")
+    consented = consent.check(
+        eval_sources, Path(consent_path) if consent_path else None)
+
+    # Printed whenever it has anything to say, not only when it fails. These
+    # sources are absent from `bundle.sources`, so the normal G1 verdict
+    # cannot carry their warnings: an eval-only source whose authorship is
+    # unknown would otherwise pass with nobody told that nothing establishes
+    # the words as the subject's own.
+    if not consented.passed or consented.warnings:
         print("  the sources the eval manifest rests on, through G1:")
         _print_verdicts([consented])
+    if not consented.passed:
         raise SystemExit("the eval manifest rests on sources this policy "
                          "does not allow, so the run it scores cannot "
                          "support the bundle.")
@@ -227,7 +244,7 @@ def cmd_gates(args) -> int:
 
     rendered = package.render.render_all(bundle)
     verdicts = package.run_gates(bundle, Path(args.corpus), rendered,
-                                 _derived(args))
+                                 _derived(args, bundle))
     _print_verdicts(verdicts)
 
     failed = [v for v in verdicts if not v.passed]
@@ -248,7 +265,7 @@ def cmd_package(args) -> int:
     # an earlier run sitting in the output directory with nothing saying it
     # was not this build. The preflight carries the same warning now.
     try:
-        derived = _derived(args)
+        derived = _derived(args, bundle)
     except SystemExit as exc:
         stale = package.existing_archive(bundle, Path(args.out))
         if stale is not None:

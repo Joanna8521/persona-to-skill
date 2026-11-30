@@ -433,6 +433,80 @@ def test_a_preflight_failure_still_names_the_stale_archive():
     assert "NOT this bundle" in buf.getvalue(), buf.getvalue()
 
 
+CONSENT = {
+    "subject_name": "A. Example",
+    "granted_to": "the reconstruction's author",
+    "scope": "every source in this corpus",
+    "signed_date": "2026-11-01",
+    "revocable": "yes, in writing, at any time",
+}
+
+
+def _t0_setup(with_consent):
+    """A T0 corpus and a bundle that does or does not record consent."""
+    corpus = tmp_dir()
+    run(["import", str(EXAMPLE / "records.json"), "--subject", "A. Example",
+         "--tier", "T0", "--corpus", corpus])
+
+    work = Path(tmp_dir())
+    bundle = json.loads((EXAMPLE / "bundle.json").read_text(encoding="utf-8"))
+    for source in bundle["sources"]:
+        source["tier"] = "T0"
+    if with_consent:
+        consent_path = work / "consent.json"
+        consent_path.write_text(json.dumps(CONSENT), encoding="utf-8")
+        bundle["consent_path"] = str(consent_path)
+    path = work / "bundle.json"
+    path.write_text(json.dumps(bundle), encoding="utf-8")
+    return corpus, str(path)
+
+
+def test_a_t0_bundle_with_consent_still_packages():
+    """The eval-source check reached for a --consent flag no parser defines,
+    so it always saw None: a T0 source with a perfectly good consent record
+    passed the bundle's own G1 and was rejected here. The new check made
+    legitimate T0 packaging impossible."""
+    corpus, bundle = _t0_setup(with_consent=True)
+    code, out = run(["gates", "--corpus", corpus,
+                     "--eval-manifest", str(EXAMPLE / "eval-manifest.json"),
+                     "--eval-run", str(EXAMPLE / "eval-run.json"), bundle])
+    assert code == 0, out
+
+
+def test_a_t0_bundle_without_consent_is_still_refused():
+    corpus, bundle = _t0_setup(with_consent=False)
+    code = exits_non_zero(["gates", "--corpus", corpus,
+                           "--eval-manifest", str(EXAMPLE / "eval-manifest.json"),
+                           "--eval-run", str(EXAMPLE / "eval-run.json"), bundle])
+    assert isinstance(code, str) and "does not allow" in code, code
+
+
+def test_a_passing_consent_check_still_shows_its_warnings():
+    """These sources are absent from `bundle.sources`, so the normal G1
+    verdict cannot carry their warnings. Printing only on failure meant an
+    eval-only source with unknown authorship passed with nobody told that
+    nothing establishes the words as the subject's own."""
+    corpus, bundle = _t0_setup(with_consent=True)
+    _, out = run(["gates", "--corpus", corpus,
+                  "--eval-manifest", str(EXAMPLE / "eval-manifest.json"),
+                  "--eval-run", str(EXAMPLE / "eval-run.json"), bundle])
+    assert "the sources the eval manifest rests on" in out, out
+    assert "cannot verify that the signature is genuine" in out, out
+
+
+def test_a_corrupt_corpus_manifest_is_input_not_a_traceback():
+    corpus = tmp_dir()
+    run(["import", str(EXAMPLE / "records.json"), "--subject", "A. Example",
+         "--tier", "T1", "--corpus", corpus])
+    (Path(corpus) / "manifest.json").write_text("[null]", encoding="utf-8")
+
+    code = exits_non_zero(["gates", "--corpus", corpus,
+                           "--eval-manifest", str(EXAMPLE / "eval-manifest.json"),
+                           "--eval-run", str(EXAMPLE / "eval-run.json"),
+                           str(EXAMPLE / "bundle.json")])
+    assert isinstance(code, str) and "not source records" in code, code
+
+
 if __name__ == "__main__":
     import sys
     sys.exit(_base.run_module(dict(globals())))
